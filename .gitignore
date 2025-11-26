@@ -1,0 +1,140 @@
+# ==========================
+# OS / Temporary files
+# ==========================
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.swp
+*.swo
+
+# ==========================
+# Python
+# ==========================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.ipynb_checkpoints/
+.env
+.venv/
+venv/
+.env.local
+.env.development
+.env.production
+
+# ==========================
+# Java / Scala (Spark Jobs)
+# ==========================
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.iml
+*.iws
+*.idea/
+*.project
+*.classpath
+.mvn/
+.gradle/
+build/
+
+# Spark packaged jobs
+spark-job/target/
+spark-job/out/
+spark-job/*.jar
+spark-job/*.class
+
+# ==========================
+# Node / Web UI (varsa)
+# ==========================
+node_modules/
+npm-debug.log
+yarn-debug.log
+yarn-error.log
+
+# ==========================
+# Docker & Compose
+# ==========================
+*.pid
+docker-data/
+docker/volumes/
+volumes/
+tmp/
+data/
+logs/
+*/*/logs/
+
+# Prevent accidentally committing database data
+mssql/data/
+mssql/log/
+mssql/secrets/
+postgres-data/
+
+# ==========================
+# Hadoop / HDFS
+# ==========================
+hadoop/namenode/
+hadoop/datanode/
+hdfs/namenode/
+hdfs/datanode/
+hadoop/tmp/
+
+# ==========================
+# Kafka / Zookeeper
+# ==========================
+kafka-data/
+zookeeper-data/
+zookeeper-log/
+
+# Confluent specific (if used)
+confluent/
+confluent-data/
+
+# ==========================
+# Spark
+# ==========================
+spark-warehouse/
+derby.log
+metastore_db/
+spark/checkpoints/
+spark-events/
+
+# ==========================
+# IntelliJ / VSCode
+# ==========================
+.vscode/
+*.code-workspace
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# ==========================
+# OneDrive Auto Files
+# ==========================
+*.ini
+*.lnk
+OneDrive*
+~$*
+
+# ==========================
+# Jupyter Notebook
+# ==========================
+.ipynb_checkpoints/
+
+# ==========================
+# Misc
+# ==========================
+*.bak
+*.old
+*.orig
+*.out
+*.err
+*.gz
+*.zip
+*.tar
+*.tar.gz
+*.7z

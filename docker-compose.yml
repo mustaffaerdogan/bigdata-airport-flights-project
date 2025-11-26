@@ -1,0 +1,98 @@
+version: "3.8"
+services:
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on: 
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+
+  hadoop-namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    environment:
+      CLUSTER_NAME: "bigdata"
+      HDFS_CONF_dfs_replication: 1
+    volumes:
+      - ./hdfs/namenode-data:/hadoop/dfs/name
+    ports:
+      - "9870:9870"  # HDFS web UI
+
+  hadoop-datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    environment:
+      CORE_CONF_fs_defaultFS: hdfs://hadoop-namenode:9000
+      HDFS_CONF_dfs_datanode_data_dir: /hadoop/dfs/data
+    volumes:
+      - ./hdfs/datanode-data:/hadoop/dfs/data
+    depends_on:
+      - hadoop-namenode
+
+  spark-master:
+    image: apache/spark:3.5.0
+    environment:
+      - SPARK_MODE=master
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    volumes:
+      - ./jars:/opt/jars
+
+  spark-worker:
+    image: apache/spark:3.5.0
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=1G
+    depends_on:
+      - spark-master
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    environment:
+      SA_PASSWORD: "YourStrong!Passw0rd"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+
+  producer:
+    build: ./producer
+    depends_on:
+      - kafka
+    volumes:
+      - ./data:/app/data
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  spark-job:
+    build: ./spark-job
+    depends_on:
+      - spark-master
+      - kafka
+      - hadoop-namenode
+      - mssql
+    volumes:
+      - ./data:/app/data
+      - ./jars:/opt/jars
+    entrypoint: ["/bin/bash","-c","/opt/spark/bin/spark-submit --master spark://spark-master:7077 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.2 --jars /opt/jars/mssql-jdbc.jar /app/spark_stream.py"]
+    # spark_stream.py içinde sürekli stream çalıştırıyorsa container sürekli açık kalır
+
+volumes:
+  mssql-data:
