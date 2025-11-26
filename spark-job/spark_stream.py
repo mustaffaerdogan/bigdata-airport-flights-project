@@ -108,7 +108,7 @@ def write_to_mssql(batch_df, batch_id):
         
         print(f"Writing batch {batch_id} to MSSQL ({batch_df.count()} records)...")
         
-        jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master"
+        jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master;encrypt=true;trustServerCertificate=true"
         table = "dbo.FlightStream"
         props = {
             "user": "sa",
@@ -134,9 +134,68 @@ mssql_query = processed.writeStream \
     .outputMode("append") \
     .start()
 
-print("Streaming started. Waiting for data...")
-print("HDFS query and MSSQL query are running...")
+# Airport Summary Analytics - Aggregation eklendi
+def write_airport_summary(batch_df, batch_id):
+    try:
+        if batch_df.count() == 0:
+            return
+        
+        print(f"Calculating airport analytics for batch {batch_id}...")
+        
+        from pyspark.sql.functions import count, avg, max as spark_max, min as spark_min, sum as spark_sum, current_date
+        
+        # Origin havalimanı bazında aggregation
+        origin_summary = batch_df.groupBy("origin").agg(
+            count("*").alias("total_flights"),
+            avg("arr_delay").alias("avg_delay"),
+            spark_max("arr_delay").alias("max_delay"),
+            spark_min("arr_delay").alias("min_delay"),
+            spark_sum(when(col("is_delayed") == 0, 1).otherwise(0)).alias("on_time_count"),
+            spark_sum(col("is_delayed")).alias("delayed_count")
+        )
+        
+        # On-time yüzdesini hesapla
+        from pyspark.sql.functions import round as spark_round
+        origin_summary = origin_summary.withColumn(
+            "on_time_percentage",
+            spark_round((col("on_time_count") / col("total_flights")) * 100, 2)
+        ).withColumn(
+            "date",
+            current_date()
+        ).withColumnRenamed("origin", "airport_code")
+        
+        jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master;encrypt=true;trustServerCertificate=true"
+        table = "dbo.AirportSummary"
+        props = {
+            "user": "sa",
+            "password": "YourStrong!Passw0rd",
+            "driver": "com.microsoft.sqlserver.jdbc.SQLServerDriver"
+        }
+        
+        # Önce mevcut kayıtları sil (aynı gün için)
+        origin_summary.write.jdbc(
+            url=jdbc_url,
+            table=table,
+            mode="append",
+            properties=props
+        )
+        print(f"Airport summary for batch {batch_id} written successfully ({origin_summary.count()} airports)")
+        
+    except Exception as e:
+        print(f"Error writing airport summary for batch {batch_id}: {e}")
 
-# Her iki stream'i de bekle
+print("Setting up Airport Summary Analytics writer...")
+summary_query = processed.writeStream \
+    .foreachBatch(write_airport_summary) \
+    .option("checkpointLocation", "/tmp/checkpoints/airport_summary") \
+    .trigger(processingTime="60 seconds") \
+    .outputMode("append") \
+    .start()
+
+print("Streaming started. Waiting for data...")
+print("HDFS query, MSSQL query, and Airport Analytics are running...")
+
+# Her üç stream'i de bekle
 hdfs_query.awaitTermination()
 mssql_query.awaitTermination()
+summary_query.awaitTermination()

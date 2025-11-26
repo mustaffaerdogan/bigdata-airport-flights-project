@@ -28,7 +28,6 @@ venv/
 # ==========================
 target/
 *.class
-*.jar
 *.war
 *.ear
 *.iml
@@ -40,7 +39,7 @@ target/
 .gradle/
 build/
 
-# Spark packaged jobs
+# Spark packaged jobs (ignore compiled jars in spark-job only)
 spark-job/target/
 spark-job/out/
 spark-job/*.jar
@@ -62,7 +61,6 @@ docker-data/
 docker/volumes/
 volumes/
 tmp/
-data/
 logs/
 */*/logs/
 
@@ -144,10 +142,59 @@ OneDrive*
 # ==========================
 # Project Specific
 # ==========================
-# Keep jars directory but ignore jar files (they should be downloaded)
-jars/*.jar
-!jars/.gitkeep
+# IMPORTANT: Include necessary files for project to work!
 
-# Keep data directory but ignore CSV files (they are large)
-data/*.csv
+# Large CSV data file (get from Kaggle)
+# Uncomment if file is too large (>50MB)
+data/flights.csv
+
+# ==========================
+# CRITICAL: DO NOT IGNORE THESE FILES!
+# ==========================
+# These files are REQUIRED for the project to work
+# Make sure they are committed to git
+
+# REQUIRED: Project structure files
+!docker-compose.yml
+!.gitignore
+!README.md
+
+# REQUIRED: Python code
+!producer/
+!producer/*.py
+!producer/requirements.txt
+!producer/Dockerfile
+
+# REQUIRED: Spark job code
+!spark-job/
+!spark-job/*.py
+!spark-job/Dockerfile
+
+# REQUIRED: SQL scripts
+!sql/
+!sql/*.sql
+
+# REQUIRED: JAR dependencies (exception from spark-job/*.jar)
+!jars/
+!jars/*.jar
+!jars/mssql-jdbc.jar
+
+# REQUIRED: Keep directory structure
+!data/
 !data/.gitkeep
+!hdfs/.gitkeep
+
+# ==========================
+# Generated / Runtime Data (IGNORE)
+# ==========================
+# These are auto-generated, should NOT be committed
+
+# HDFS runtime data
+hdfs/namenode-data/*
+hdfs/datanode-data/*
+!hdfs/namenode-data/.gitkeep
+!hdfs/datanode-data/.gitkeep
+
+# Docker volumes
+volumes/
+mssql-data/
