@@ -1,58 +1,142 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import split, col
-import time
-
-spark = SparkSession.builder.appName("FlightDelayStream").getOrCreate()
-
-# Kafka'dan oku
-df = spark.readStream.format("kafka") \
-    .option("kafka.bootstrap.servers","kafka:9092") \
-    .option("subscribe","flights") \
-    .option("startingOffsets","earliest") \
-    .load()
-
-# mesajı stringe çevir
-raw = df.selectExpr("CAST(value AS STRING) as csv_line")
-
-# Basit parse (CSV kolon sayısına göre). Örnek: virgülle ayır
-# Eğer CSV içinde virgül varsa daha sağlam parser gerekir (ör. spark.read.csv statik)
-split_cols = split(col("csv_line"), ",")
-# örnek: 5 kol varsa
-parsed = raw.select(
-    split_cols.getItem(0).alias("col0"),
-    split_cols.getItem(1).alias("col1"),
-    split_cols.getItem(2).alias("col2"),
-    split_cols.getItem(3).alias("col3"),
-    split_cols.getItem(4).alias("col4")
+from pyspark.sql.functions import from_json, col, when, isnan, isnull
+from pyspark.sql.types import (
+    StructType, StructField, StringType, IntegerType, 
+    DoubleType, TimestampType
 )
 
-# HDFS'e yaz (micro-batch -> parquet)
-hdfs_path = "hdfs://hadoop-namenode:9000/flights/parquet"
+# Spark Session oluştur
+spark = SparkSession.builder \
+    .appName("FlightDelayStream") \
+    .config("spark.sql.adaptive.enabled", "true") \
+    .getOrCreate()
 
-hdfs_query = parsed.writeStream \
+spark.sparkContext.setLogLevel("WARN")
+
+print("Spark Session created successfully")
+
+# JSON Schema - flights.csv kolonlarına göre
+flight_schema = StructType([
+    StructField("id", IntegerType(), True),
+    StructField("year", IntegerType(), True),
+    StructField("month", IntegerType(), True),
+    StructField("day", IntegerType(), True),
+    StructField("dep_time", DoubleType(), True),
+    StructField("sched_dep_time", IntegerType(), True),
+    StructField("dep_delay", DoubleType(), True),
+    StructField("arr_time", DoubleType(), True),
+    StructField("sched_arr_time", IntegerType(), True),
+    StructField("arr_delay", DoubleType(), True),
+    StructField("carrier", StringType(), True),
+    StructField("flight", IntegerType(), True),
+    StructField("tailnum", StringType(), True),
+    StructField("origin", StringType(), True),
+    StructField("dest", StringType(), True),
+    StructField("air_time", DoubleType(), True),
+    StructField("distance", IntegerType(), True),
+    StructField("hour", IntegerType(), True),
+    StructField("minute", IntegerType(), True),
+    StructField("time_hour", StringType(), True),
+    StructField("name", StringType(), True)
+])
+
+# Kafka'dan oku
+print("Reading from Kafka topic 'flights'...")
+df = spark.readStream.format("kafka") \
+    .option("kafka.bootstrap.servers", "kafka:9092") \
+    .option("subscribe", "flights") \
+    .option("startingOffsets", "earliest") \
+    .load()
+
+# JSON string'i parse et
+raw = df.selectExpr("CAST(value AS STRING) as json_string")
+
+# JSON'dan struct'a çevir
+parsed = raw.select(
+    from_json(col("json_string"), flight_schema).alias("flight_data")
+).select("flight_data.*")
+
+# Null değerleri temizle ve basit hesaplamalar yap
+processed = parsed.select(
+    col("id"),
+    col("year"),
+    col("month"),
+    col("day"),
+    col("dep_time"),
+    col("sched_dep_time"),
+    col("dep_delay"),
+    col("arr_time"),
+    col("sched_arr_time"),
+    col("arr_delay"),
+    col("carrier"),
+    col("flight"),
+    col("tailnum"),
+    col("origin"),
+    col("dest"),
+    col("air_time"),
+    col("distance"),
+    col("hour"),
+    col("minute"),
+    col("time_hour"),
+    col("name"),
+    # Delay hesaplamaları
+    when(col("arr_delay").isNull(), 0).otherwise(col("arr_delay")).alias("delay_minutes"),
+    when(col("arr_delay") > 0, 1).otherwise(0).alias("is_delayed")
+)
+
+print("Schema:")
+processed.printSchema()
+
+# HDFS'e yaz (micro-batch -> parquet)
+hdfs_path = "hdfs://hadoop-namenode:8020/flights/parquet"
+
+print(f"Writing to HDFS: {hdfs_path}")
+
+hdfs_query = processed.writeStream \
     .format("parquet") \
     .option("path", hdfs_path) \
     .option("checkpointLocation", "/tmp/checkpoints/flights") \
     .trigger(processingTime="30 seconds") \
+    .outputMode("append") \
     .start()
 
-# Ayrı bir stream: batch olarak micro-batch -> MSSQL (örnek: foreachBatch)
+# MSSQL'e yaz (foreachBatch)
 def write_to_mssql(batch_df, batch_id):
-    if batch_df.count() == 0:
-        return
-    jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master"
-    table = "dbo.FlightStream"
-    props = {
-        "user": "sa",
-        "password": "YourStrong!Passw0rd",
-        "driver": "com.microsoft.sqlserver.jdbc.SQLServerDriver"
-    }
-    batch_df.write.jdbc(url=jdbc_url, table=table, mode="append", properties=props)
+    try:
+        if batch_df.count() == 0:
+            return
+        
+        print(f"Writing batch {batch_id} to MSSQL ({batch_df.count()} records)...")
+        
+        jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master"
+        table = "dbo.FlightStream"
+        props = {
+            "user": "sa",
+            "password": "YourStrong!Passw0rd",
+            "driver": "com.microsoft.sqlserver.jdbc.SQLServerDriver"
+        }
+        
+        batch_df.write.jdbc(
+            url=jdbc_url, 
+            table=table, 
+            mode="append", 
+            properties=props
+        )
+        print(f"Batch {batch_id} written successfully")
+    except Exception as e:
+        print(f"Error writing batch {batch_id} to MSSQL: {e}")
 
-mssql_query = parsed.writeStream \
+print("Setting up MSSQL writer...")
+mssql_query = processed.writeStream \
     .foreachBatch(write_to_mssql) \
     .option("checkpointLocation", "/tmp/checkpoints/mssql") \
+    .trigger(processingTime="30 seconds") \
+    .outputMode("append") \
     .start()
 
+print("Streaming started. Waiting for data...")
+print("HDFS query and MSSQL query are running...")
+
+# Her iki stream'i de bekle
 hdfs_query.awaitTermination()
 mssql_query.awaitTermination()

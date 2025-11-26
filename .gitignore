@@ -80,6 +80,8 @@ hadoop/datanode/
 hdfs/namenode/
 hdfs/datanode/
 hadoop/tmp/
+hdfs/namenode-data/
+hdfs/datanode-data/
 
 # ==========================
 # Kafka / Zookeeper
@@ -138,3 +140,14 @@ OneDrive*
 *.tar
 *.tar.gz
 *.7z
+
+# ==========================
+# Project Specific
+# ==========================
+# Keep jars directory but ignore jar files (they should be downloaded)
+jars/*.jar
+!jars/.gitkeep
+
+# Keep data directory but ignore CSV files (they are large)
+data/*.csv
+!data/.gitkeep

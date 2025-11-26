@@ -1,4 +1,3 @@
-version: "3.8"
 services:
 
   zookeeper:
@@ -35,7 +34,7 @@ services:
   hadoop-datanode:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
     environment:
-      CORE_CONF_fs_defaultFS: hdfs://hadoop-namenode:9000
+      CORE_CONF_fs_defaultFS: hdfs://hadoop-namenode:8020
       HDFS_CONF_dfs_datanode_data_dir: /hadoop/dfs/data
     volumes:
       - ./hdfs/datanode-data:/hadoop/dfs/data
@@ -44,8 +43,9 @@ services:
 
   spark-master:
     image: apache/spark:3.5.0
+    command: bin/spark-class org.apache.spark.deploy.master.Master
     environment:
-      - SPARK_MODE=master
+      - SPARK_MASTER_HOST=0.0.0.0
       - SPARK_RPC_AUTHENTICATION_ENABLED=no
     ports:
       - "7077:7077"
@@ -55,10 +55,9 @@ services:
 
   spark-worker:
     image: apache/spark:3.5.0
+    command: bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
     environment:
-      - SPARK_MODE=worker
-      - SPARK_MASTER_URL=spark://spark-master:7077
-      - SPARK_WORKER_MEMORY=1G
+      - SPARK_WORKER_MEMORY=1g
     depends_on:
       - spark-master
 
@@ -71,6 +70,7 @@ services:
       - "1433:1433"
     volumes:
       - mssql-data:/var/opt/mssql
+      - ./sql:/docker-entrypoint-initdb.d
 
   producer:
     build: ./producer
