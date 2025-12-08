@@ -3,6 +3,7 @@ import time
 import csv
 import json
 from kafka import KafkaProducer
+from kafka.errors import NoBrokersAvailable
 
 KAFKA = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
 TOPIC = "flights"
@@ -14,10 +15,27 @@ COLUMNS = [
     "origin", "dest", "air_time", "distance", "hour", "minute", "time_hour", "name"
 ]
 
-producer = KafkaProducer(
-    bootstrap_servers=KAFKA,
-    value_serializer=lambda v: json.dumps(v).encode("utf-8")
-)
+# Kafka bağlantısı için retry mekanizması
+MAX_RETRIES = 30
+RETRY_DELAY = 5
+
+producer = None
+for attempt in range(MAX_RETRIES):
+    try:
+        print(f"Kafka'ya bağlanılıyor... (deneme {attempt + 1}/{MAX_RETRIES})")
+        producer = KafkaProducer(
+            bootstrap_servers=KAFKA,
+            value_serializer=lambda v: json.dumps(v).encode("utf-8")
+        )
+        print("Kafka bağlantısı başarılı!")
+        break
+    except NoBrokersAvailable:
+        print(f"Kafka henüz hazır değil, {RETRY_DELAY} saniye bekleniyor...")
+        time.sleep(RETRY_DELAY)
+
+if producer is None:
+    print("HATA: Kafka'ya bağlanılamadı!")
+    exit(1)
 
 print(f"Starting producer, reading from /app/data/flights.csv")
 print(f"Sending to Kafka topic: {TOPIC}")

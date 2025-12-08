@@ -100,13 +100,14 @@ hdfs_query = processed.writeStream \
     .outputMode("append") \
     .start()
 
-# MSSQL'e yaz (foreachBatch)
+# MSSQL'e yaz (foreachBatch) - Sadece yeni kayıtları yaz (duplicate filter)
 def write_to_mssql(batch_df, batch_id):
     try:
-        if batch_df.count() == 0:
+        record_count = batch_df.count()
+        if record_count == 0:
             return
         
-        print(f"Writing batch {batch_id} to MSSQL ({batch_df.count()} records)...")
+        print(f"Processing batch {batch_id} for MSSQL ({record_count} records)...")
         
         jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master;encrypt=true;trustServerCertificate=true"
         table = "dbo.FlightStream"
@@ -116,13 +117,29 @@ def write_to_mssql(batch_df, batch_id):
             "driver": "com.microsoft.sqlserver.jdbc.SQLServerDriver"
         }
         
-        batch_df.write.jdbc(
+        # Mevcut ID'leri veritabanından oku
+        existing_ids_df = spark.read.jdbc(
+            url=jdbc_url,
+            table=f"(SELECT DISTINCT id FROM {table}) as existing_ids",
+            properties=props
+        )
+        
+        # Sadece yeni kayıtları filtrele (mevcut olmayan ID'ler)
+        new_records = batch_df.join(existing_ids_df, on="id", how="left_anti")
+        new_count = new_records.count()
+        
+        if new_count == 0:
+            print(f"Batch {batch_id}: No new records to insert (all {record_count} already exist)")
+            return
+        
+        # Sadece yeni kayıtları yaz
+        new_records.write.jdbc(
             url=jdbc_url, 
             table=table, 
             mode="append", 
             properties=props
         )
-        print(f"Batch {batch_id} written successfully")
+        print(f"Batch {batch_id}: Inserted {new_count} new records (skipped {record_count - new_count} duplicates)")
     except Exception as e:
         print(f"Error writing batch {batch_id} to MSSQL: {e}")
 
@@ -134,68 +151,13 @@ mssql_query = processed.writeStream \
     .outputMode("append") \
     .start()
 
-# Airport Summary Analytics - Aggregation eklendi
-def write_airport_summary(batch_df, batch_id):
-    try:
-        if batch_df.count() == 0:
-            return
-        
-        print(f"Calculating airport analytics for batch {batch_id}...")
-        
-        from pyspark.sql.functions import count, avg, max as spark_max, min as spark_min, sum as spark_sum, current_date
-        
-        # Origin havalimanı bazında aggregation
-        origin_summary = batch_df.groupBy("origin").agg(
-            count("*").alias("total_flights"),
-            avg("arr_delay").alias("avg_delay"),
-            spark_max("arr_delay").alias("max_delay"),
-            spark_min("arr_delay").alias("min_delay"),
-            spark_sum(when(col("is_delayed") == 0, 1).otherwise(0)).alias("on_time_count"),
-            spark_sum(col("is_delayed")).alias("delayed_count")
-        )
-        
-        # On-time yüzdesini hesapla
-        from pyspark.sql.functions import round as spark_round
-        origin_summary = origin_summary.withColumn(
-            "on_time_percentage",
-            spark_round((col("on_time_count") / col("total_flights")) * 100, 2)
-        ).withColumn(
-            "date",
-            current_date()
-        ).withColumnRenamed("origin", "airport_code")
-        
-        jdbc_url = "jdbc:sqlserver://mssql:1433;databaseName=master;encrypt=true;trustServerCertificate=true"
-        table = "dbo.AirportSummary"
-        props = {
-            "user": "sa",
-            "password": "YourStrong!Passw0rd",
-            "driver": "com.microsoft.sqlserver.jdbc.SQLServerDriver"
-        }
-        
-        # Önce mevcut kayıtları sil (aynı gün için)
-        origin_summary.write.jdbc(
-            url=jdbc_url,
-            table=table,
-            mode="append",
-            properties=props
-        )
-        print(f"Airport summary for batch {batch_id} written successfully ({origin_summary.count()} airports)")
-        
-    except Exception as e:
-        print(f"Error writing airport summary for batch {batch_id}: {e}")
-
-print("Setting up Airport Summary Analytics writer...")
-summary_query = processed.writeStream \
-    .foreachBatch(write_airport_summary) \
-    .option("checkpointLocation", "/tmp/checkpoints/airport_summary") \
-    .trigger(processingTime="60 seconds") \
-    .outputMode("append") \
-    .start()
+# NOT: Airport istatistikleri artık dbo.AirportStats view'ı ile FlightStream'den
+# gerçek zamanlı hesaplanıyor. Ayrı bir summary tablosuna yazma gerekmiyor.
 
 print("Streaming started. Waiting for data...")
-print("HDFS query, MSSQL query, and Airport Analytics are running...")
+print("HDFS query and MSSQL query are running...")
+print("Airport stats available via dbo.AirportStats view")
 
-# Her üç stream'i de bekle
+# Her iki stream'i de bekle
 hdfs_query.awaitTermination()
 mssql_query.awaitTermination()
-summary_query.awaitTermination()
